@@ -43,6 +43,10 @@ run-name: test-pipeline ${{ github.event.inputs.selftest_name || '1' }} ${{ gith
     branches: [test/github-actions-invtweaks] # ADAPT: test/github-actions-invtweaks
   workflow_dispatch:
     inputs:
+      family:
+        description: "tools/e2e.sh FAMILY to run (default other-fallback; e.g. sort, other-grid)"
+        required: false
+        default: "other-fallback"
       selftest_name:
         description: "SELFTEST value for the inverted leg: 1 = generic, or a family name (e.g. block-ancientleaves-empty)"
         required: false
@@ -69,6 +73,7 @@ env:
   # file from the template): gh workflow run test-pipeline.yml \
   #   --ref test/github-actions-invtweaks -f selftest_name=block-ancientleaves-empty
   SELFTEST_NAME: "${{ github.event.inputs.selftest_name || '1' }}"
+  FAMILY: "${{ github.event.inputs.family || 'other-fallback' }}"
   CONFIGURED: "${{ github.event.inputs.configured || '0' }}"
   BUILD_PACKAGE_IF_MISSING: "false" # ADAPT: "true" only if tools/e2e.sh hard-requires a root <mod>.hmod (botanypots lesson: published repos carry none)
   LAUNCHER_VERSION: "0.2.123"
