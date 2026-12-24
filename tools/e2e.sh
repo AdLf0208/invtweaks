@@ -72,7 +72,7 @@ export LC_ALL=C
 # works on hosted runners where `$0` is a relative path (tools/e2e.sh).
 E2E_SELF_PATH=$(readlink -f "$0")
 CLONE=${CLONE:-$(cd "$(dirname "$0")/../../.." && pwd)}
-PORT=$CLONE/ports/invtweaks
+PORT=${PORT:-$CLONE}
 CTL=${CTL:-}
 GAME=${GAME:-}
 CONTROL_GAME=${CONTROL_GAME:-}
