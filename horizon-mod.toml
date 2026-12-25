@@ -1,6 +1,6 @@
 id = "invtweaks"
 name = "Inventory HUD Tweaks"
-version = "0.1.9"
+version = "0.1.10"
 description = """A port of Inventory Tweaks - ReFoxed for Horizon. Server-side inventory mechanics:
 `/invtweaks sort` condenses partial stacks of the same item up to the item's reported maximum
 stack size, then reorders the acting player's main inventory (slots 9-35) into item-id order and

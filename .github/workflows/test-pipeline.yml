@@ -756,6 +756,7 @@ jobs:
           name: e2e-logs-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/e2e-transcript.log
+            ${{ runner.temp }}/e2e-transcript-*.log
             ${{ runner.temp }}/e2e-human.log
             ${{ runner.temp }}/e2e-selftest-transcript-*.log
             ${{ runner.temp }}/e2e-selftest-*.log

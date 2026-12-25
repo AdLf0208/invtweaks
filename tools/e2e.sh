@@ -55,6 +55,8 @@
 # Every family's SELFTEST inversion prints the compacted
 # `(selftest: must fail); (selftest, must fail)` marker and accepts both
 # SELFTEST=1 (generic workflow default) and SELFTEST=<family>.
+# FAMILY=all runs all ten families as child legs (each own log/socket/home) and
+# aggregates their exit statuses for the matrix proof.
 #
 #   Scenario A (positive): five distinct stacks are placed into main-inventory
 #     slots 9..13 in a deliberately scrambled id order. `/invtweaks sort` is sent
@@ -96,6 +98,41 @@ WORLD=${WORLD:-InvTweaksE2E}
 # Compacted inversion markers: every family prints both forms so one harness
 # proves SELFTEST=1 (generic) and SELFTEST=<family> (named) dispatches.
 SELFTEST_MARKER='(selftest: must fail); (selftest, must fail)'
+
+# Matrix mode: FAMILY=all runs every family as its own child leg (each with its
+# own log, socket and scratch home) so one hosted run proves the whole set.
+# Default mode exits 0 iff every child passed; an inverted (SELFTEST) matrix
+# exits 1 iff every child failed on its own inverted assertion with the
+# compacted marker (the workflow's expected selftest result), and 0 otherwise.
+if [ "$FAMILY" = all ]; then
+    matrix_rc=0
+    matrix_ok=1
+    for fam in quickstack sortcontainer container-override other-fallback other-grid throw condense frozen-rules config-rules sort; do
+        child=0
+        child_log="${LOG%.log}-$fam.log"
+        SOCK="${SOCK%.sock}-$fam.sock" LOG="$child_log" FAMILY="$fam" \
+            bash "$E2E_SELF_PATH" || child=$?
+        echo "== matrix family $fam child EXIT:$child =="
+        if [ "$SELFTEST" = 0 ]; then
+            [ "$child" -eq 0 ] || matrix_rc=1
+        else
+            if [ "$child" -eq 0 ] \
+                || ! grep -qF '(selftest, must fail)' "$child_log" \
+                || ! grep -qF '(selftest: must fail)' "$child_log"; then
+                matrix_ok=0
+            fi
+        fi
+    done
+    if [ "$SELFTEST" = 0 ]; then
+        exit "$matrix_rc"
+    fi
+    if [ "$matrix_ok" = 1 ]; then
+        echo "MATRIX SELFTEST: all families failed on their inverted assertion with the compacted marker"
+        exit 1
+    fi
+    echo "MATRIX SELFTEST: at least one family did not fail as required"
+    exit 0
+fi
 
 [ -n "$CTL" ] && [ -x "$CTL" ] || { echo "CTL must be an executable horizon-ctl" >&2; exit 1; }
 [ -n "$GAME" ] && [ -x "$GAME" ] || { echo "GAME must be a launcher-built horizon-client carrying invtweaks.hmod" >&2; exit 1; }
