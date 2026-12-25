@@ -1,11 +1,11 @@
-# Package receipt — invtweaks 0.1.9
+# Package receipt — invtweaks 0.1.10
 
 | field | value |
 |---|---|
-| version | `0.1.9` |
+| version | `0.1.10` |
 | file | `invtweaks.hmod` |
-| bytes | 34,892 |
-| sha256 | `e67be185c2459ef307dba0832ed7ad3982d09ab6ee360258aea9b8e45144d754` |
+| bytes | 35,772 |
+| sha256 | `2bb784b2f931ef686edfa4c057b8b9d0aea82dee86305c80c419969ddc6bbe85` |
 | source | this tag — the tree here is the source that produced the archive |
 | game | 26.3 |
 | horizon | `ee172b7b26ebc080a62d0914363e5e3c4de68c84` |

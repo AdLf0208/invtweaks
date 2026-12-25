@@ -5,7 +5,7 @@
 # Clean-room Rust rewrite from the mod's behaviour (notes.md); Apache-2.0 with
 # upstream credit travels with it.
 name = "invtweaks"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 license = "Apache-2.0"
 description = "Inventory HUD Tweaks for Horizon: server-side inventory sorting and stack condensing from Inventory Tweaks ReFoxed"

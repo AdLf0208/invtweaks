@@ -47,6 +47,16 @@
 # (parsed `ctl inventory`), leaving 9 and 10 empty. The unmodded control keeps
 # both in 9/10 and SELFTEST=other-fallback asserts the DEFAULT order (apple in
 # 9), ending EXIT:1.
+# FAMILY=other-grid (new rule) runs the vertical /OTHER grid order (D9-A1v) and
+# the /OTHER condense destination (D9-A1): the vertical order puts the apple in
+# slot 35 and the stone in slot 26 (not 34), and 18+30 stone condense into slot
+# 35 = 48; the unmodded control keeps the seeded slots, and SELFTEST asserts the
+# default order (apple in 9), ending EXIT:1.
+# Every family's SELFTEST inversion prints the compacted
+# `(selftest: must fail); (selftest, must fail)` marker and accepts both
+# SELFTEST=1 (generic workflow default) and SELFTEST=<family>.
+# FAMILY=all runs all ten families as child legs (each own log/socket/home) and
+# aggregates their exit statuses for the matrix proof.
 #
 #   Scenario A (positive): five distinct stacks are placed into main-inventory
 #     slots 9..13 in a deliberately scrambled id order. `/invtweaks sort` is sent
@@ -85,6 +95,44 @@ SELFTEST=${SELFTEST:-0}
 CONTROL=${CONTROL:-0}
 FAMILY=${FAMILY:-other-fallback}
 WORLD=${WORLD:-InvTweaksE2E}
+# Compacted inversion markers: every family prints both forms so one harness
+# proves SELFTEST=1 (generic) and SELFTEST=<family> (named) dispatches.
+SELFTEST_MARKER='(selftest: must fail); (selftest, must fail)'
+
+# Matrix mode: FAMILY=all runs every family as its own child leg (each with its
+# own log, socket and scratch home) so one hosted run proves the whole set.
+# Default mode exits 0 iff every child passed; an inverted (SELFTEST) matrix
+# exits 1 iff every child failed on its own inverted assertion with the
+# compacted marker (the workflow's expected selftest result), and 0 otherwise.
+if [ "$FAMILY" = all ]; then
+    matrix_rc=0
+    matrix_ok=1
+    for fam in quickstack sortcontainer container-override other-fallback other-grid throw condense frozen-rules config-rules sort; do
+        child=0
+        child_log="${LOG%.log}-$fam.log"
+        SOCK="${SOCK%.sock}-$fam.sock" LOG="$child_log" FAMILY="$fam" \
+            bash "$E2E_SELF_PATH" || child=$?
+        echo "== matrix family $fam child EXIT:$child =="
+        if [ "$SELFTEST" = 0 ]; then
+            [ "$child" -eq 0 ] || matrix_rc=1
+        else
+            if [ "$child" -eq 0 ] \
+                || ! grep -qF '(selftest, must fail)' "$child_log" \
+                || ! grep -qF '(selftest: must fail)' "$child_log"; then
+                matrix_ok=0
+            fi
+        fi
+    done
+    if [ "$SELFTEST" = 0 ]; then
+        exit "$matrix_rc"
+    fi
+    if [ "$matrix_ok" = 1 ]; then
+        echo "MATRIX SELFTEST: all families failed on their inverted assertion with the compacted marker"
+        exit 1
+    fi
+    echo "MATRIX SELFTEST: at least one family did not fail as required"
+    exit 0
+fi
 
 [ -n "$CTL" ] && [ -x "$CTL" ] || { echo "CTL must be an executable horizon-ctl" >&2; exit 1; }
 [ -n "$GAME" ] && [ -x "$GAME" ] || { echo "GAME must be a launcher-built horizon-client carrying invtweaks.hmod" >&2; exit 1; }
@@ -103,6 +151,7 @@ cd "$SCRATCH"
 ctl() { "$CTL" --socket "$SOCK" "$@"; }
 say() { echo "+ $*"; }
 fail() { echo "FAIL: $*" >&2; ctl logs --lines 20 >&2 || true; exit 1; }
+selftest_fail() { fail "SELFTEST did not fail: $* ($SELFTEST_MARKER)"; }
 chat() { ctl messages 40 | jq -r '.chat[] // empty'; }
 # Parsed slot order of the occupied main-inventory slots (9..35), by slot number.
 main_order() { ctl inventory | jq -r '[.main[] | select(.item != null) | .item] | join(",")'; }
@@ -178,6 +227,7 @@ slot9_stone() { ctl inventory | jq -r '.main[] | select(.slot == 9) | .count // 
 slot10_stone() { ctl inventory | jq -r '.main[] | select(.slot == 10) | .count // 0'; }
 slot9_item() { ctl inventory | jq -r '.main[] | select(.slot == 9) | .item // empty'; }
 slot10_item() { ctl inventory | jq -r '.main[] | select(.slot == 10) | .item // empty'; }
+slot35_stone() { ctl inventory | jq -r '.main[] | select(.slot == 35) | .count // 0'; }
 # other-fallback (`/invtweaks other` + `/invtweaks sort`) proof values: the item
 # in any main-inventory slot, by slot number.
 main_slot_item() { ctl inventory | jq -r --argjson s "$1" '.main[] | select(.slot == $s) | .item // empty'; }
@@ -449,6 +499,17 @@ if [ "$CONTROL" = 1 ]; then
         echo "PASS: control kept slot 9 = $(slot9_item) and slot 10 = $(slot10_item); no /OTHER or sort happened"
         exit 0
     fi
+    if [ "$FAMILY" = other-grid ]; then
+        setup_other_inventory
+        say "control: /invtweaks commands are unknown; both stacks must stay in 9/10"
+        ctl chat "/invtweaks other D9-A1v" >/dev/null || true
+        ctl chat "/invtweaks sort" >/dev/null || true
+        ctl wait 3
+        [ "$(slot9_item)" = "minecraft:stone" ] || fail "control: slot 9 became $(slot9_item)"
+        [ "$(slot10_item)" = "minecraft:apple" ] || fail "control: slot 10 became $(slot10_item)"
+        echo "PASS: control kept slot 9 = $(slot9_item) and slot 10 = $(slot10_item); no /OTHER vertical order or sort happened"
+        exit 0
+    fi
     setup_inventory
     say "control: /invtweaks sort is unknown; the slot order must not change"
     ctl chat "/invtweaks sort" >/dev/null || true
@@ -474,10 +535,10 @@ if [ "$FAMILY" = quickstack ]; then
     echo "$reply" | grep -q "quick-stacked 1 stacks into the container" \
         || fail "no parsed quick-stack reply: $(chat | tr '\n' '|')"
     echo "  after quick-stack: player stone $(player_stone), container stone $(box_stone), apple slot10 $(player_apple_slot10)"
-    if [ "$SELFTEST" = quickstack ]; then
+    if [ "$SELFTEST" = quickstack ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert no move (must fail on the real build)"
-        [ "$(player_stone)" = 8 ] || fail "SELFTEST did not fail: player stone was $(player_stone)"
-        [ "$(box_stone)" = 4 ] || fail "SELFTEST did not fail: container stone was $(box_stone)"
+        [ "$(player_stone)" = 8 ] || selftest_fail "player stone was $(player_stone)"
+        [ "$(box_stone)" = 4 ] || selftest_fail "container stone was $(box_stone)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -501,9 +562,9 @@ if [ "$FAMILY" = sortcontainer ]; then
     echo "$reply" | grep -q "sorted [0-9]* container stacks into item-id order" \
         || fail "no parsed container-sort reply: $(chat | tr '\n' '|')"
     echo "  after sort: container slots '$(box_slots_used)' order '$(box_order)' total $(box_total); player order '$(main_order)'"
-    if [ "$SELFTEST" = sortcontainer ]; then
+    if [ "$SELFTEST" = sortcontainer ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the scrambled container order (must fail on the real build)"
-        [ "$(box_order)" = "$BOX_SCRAMBLED" ] || fail "SELFTEST did not fail: container order was $(box_order)"
+        [ "$(box_order)" = "$BOX_SCRAMBLED" ] || selftest_fail "container order was $(box_order)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -538,10 +599,10 @@ if [ "$FAMILY" = container-override ]; then
     echo "$reply" | grep -q "sorted [0-9]* container stacks into item-id order (override 0-2)" \
         || fail "no parsed narrow-sort reply: $reply"
     echo "  after sort: range order '$(box_order_range)' slot303 $(box_item 303) slot304 $(box_item 304)"
-    if [ "$SELFTEST" = container-override ]; then
+    if [ "$SELFTEST" = container-override ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the NARROW range unsorted at slots 303/304 (must fail on the real build)"
         [ "$(box_item 303)" = "minecraft:apple" ] \
-            || fail "SELFTEST did not fail: slot 303 was $(box_item 303), and the range did not reach it"
+            || selftest_fail "slot 303 was $(box_item 303), and the range did not reach it"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -577,8 +638,8 @@ if [ "$FAMILY" = other-fallback ]; then
     echo "$reply" | grep -q "(/OTHER order)" || fail "the sort did not report the /OTHER order: $reply"
     echo "  after sort: slot34 $(main_slot_item 34), slot35 $(main_slot_item 35), slot9 $(slot9_item), slot10 $(slot10_item)"
     if [ "$SELFTEST" = other-fallback ] || [ "$SELFTEST" = 1 ]; then
-        say "SELFTEST: assert the DEFAULT order (apple in 9) (must fail on the real build; (selftest: must fail); (selftest, must fail))"
-        [ "$(slot9_item)" = "minecraft:apple" ] || fail "SELFTEST other-fallback did not fail: slot 9 was '$(slot9_item)' (the real /OTHER order leaves 9 empty, so the flipped default-order assertion fails and the real one can fail; (selftest: must fail); (selftest, must fail))"
+        say "SELFTEST: assert the DEFAULT order (apple in 9) (must fail on the real build)"
+        [ "$(slot9_item)" = "minecraft:apple" ] || selftest_fail "other-fallback: slot 9 was '$(slot9_item)' (the real /OTHER order leaves 9 empty, so the flipped default-order assertion fails and the real one can fail)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -599,9 +660,9 @@ if [ "$FAMILY" = throw ]; then
     echo "  chat reply: $reply"
     echo "$reply" | grep -q "threw 3 stacks of minecraft:stone" || fail "no parsed throw reply: $(chat | tr '\n' '|')"
     echo "  after throw: stone slots '$(stone_slots)' stone count $(stone_count) slot12 $(apple_slot12)"
-    if [ "$SELFTEST" = 1 ]; then
+    if [ "$SELFTEST" = throw ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the stone is still present (must fail on the real build)"
-        [ "$(stone_slots)" = "9,10,11" ] || fail "SELFTEST did not fail: stone slots were '$(stone_slots)'"
+        [ "$(stone_slots)" = "9,10,11" ] || selftest_fail "stone slots were '$(stone_slots)'"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -623,10 +684,10 @@ if [ "$FAMILY" = condense ]; then
     echo "$reply" | grep -q "sorted [0-9]* stacks into slots 9-35" \
         || fail "no parsed sort reply: $(chat | tr '\n' '|')"
     echo "  after condense: slot 9 = $(slot9_stone) stone, slot 10 = $(slot10_stone) stone, item '$(slot10_item)'"
-    if [ "$SELFTEST" = condense ]; then
+    if [ "$SELFTEST" = condense ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the un-condensed 18/30 (must fail on the real build)"
-        [ "$(slot9_stone)" = 18 ] || fail "SELFTEST did not fail: slot 9 was $(slot9_stone)"
-        [ "$(slot10_stone)" = 30 ] || fail "SELFTEST did not fail: slot 10 was $(slot10_stone)"
+        [ "$(slot9_stone)" = 18 ] || selftest_fail "slot 9 was $(slot9_stone)"
+        [ "$(slot10_stone)" = 30 ] || selftest_fail "slot 10 was $(slot10_stone)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -660,10 +721,10 @@ if [ "$FAMILY" = frozen-rules ]; then
     echo "$reply" | grep -q "quick-stacked 0 stacks" || fail "no parsed no-move reply: $reply"
     echo "$reply" | grep -q "1 slot(s) frozen" || fail "the quick-stack did not report the frozen slot: $reply"
     echo "  after quick-stack: player stone $(player_stone), container stone $(box_stone), apple slot10 $(player_apple_slot10)"
-    if [ "$SELFTEST" = frozen-rules ]; then
+    if [ "$SELFTEST" = frozen-rules ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the frozen stone moved (must fail on the real build)"
-        [ "$(player_stone)" = 0 ] || fail "SELFTEST did not fail: player stone was $(player_stone)"
-        [ "$(box_stone)" = 12 ] || fail "SELFTEST did not fail: container stone was $(box_stone)"
+        [ "$(player_stone)" = 0 ] || selftest_fail "player stone was $(player_stone)"
+        [ "$(box_stone)" = 12 ] || selftest_fail "container stone was $(box_stone)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
@@ -707,15 +768,63 @@ if [ "$FAMILY" = config-rules ]; then
     echo "$reply" | grep -q "(1 slot(s) locked)" \
         || fail "the sort did not report the locked slot: $reply"
     echo "  after sort: slot 9 = $(slot9_item), slot 10 = $(slot10_item)"
-    if [ "$SELFTEST" = config-rules ]; then
+    if [ "$SELFTEST" = config-rules ] || [ "$SELFTEST" = 1 ]; then
         say "SELFTEST: assert the unlocked sorted order (must fail on the real build)"
-        [ "$(slot9_item)" = "minecraft:apple" ] || fail "SELFTEST did not fail: slot 9 was $(slot9_item)"
+        [ "$(slot9_item)" = "minecraft:apple" ] || selftest_fail "slot 9 was $(slot9_item)"
         echo "PASS: SELFTEST inverted assertion held"
         exit 0
     fi
     [ "$(slot9_item)" = "minecraft:stone" ] || fail "the locked slot 9 changed to $(slot9_item)"
     [ "$(slot10_item)" = "minecraft:apple" ] || fail "slot 10 changed to $(slot10_item)"
     echo "PASS: /invtweaks lock 9 kept stone in slot 9 and apple in slot 10 through /invtweaks sort"
+    exit 0
+fi
+
+if [ "$FAMILY" = other-grid ]; then
+    setup_other_inventory
+    say "positive: /invtweaks other D9-A1v writes the vertical fallback, /invtweaks rules reads it back"
+    ctl chat "/invtweaks other D9-A1v" >/dev/null
+    ctl wait 2
+    reply=$(chat | grep "invtweaks:" | tr '\n' '|')
+    echo "  other reply: $reply"
+    echo "$reply" | grep -q "/OTHER set to D9-A1v" || fail "no parsed /OTHER reply: $reply"
+    ctl chat "/invtweaks rules" >/dev/null
+    ctl wait 2
+    reply=$(chat | grep "invtweaks:" | tr '\n' '|')
+    echo "  rules reply: $reply"
+    echo "$reply" | grep -q "other: D9-A1v" || fail "the rules file did not read back /OTHER: $reply"
+
+    say "positive: /invtweaks sort must fill the main inventory in the vertical /OTHER order"
+    ctl chat "/invtweaks sort" >/dev/null
+    ctl wait 3
+    reply=$(chat | grep "invtweaks:" | tr '\n' '|')
+    echo "  chat reply: $reply"
+    echo "$reply" | grep -q "(/OTHER order)" || fail "the sort did not report the /OTHER order: $reply"
+    echo "  after sort: slot35 $(main_slot_item 35), slot26 $(main_slot_item 26), slot9 $(slot9_item), slot10 $(slot10_item)"
+    if [ "$SELFTEST" = other-grid ] || [ "$SELFTEST" = 1 ]; then
+        say "SELFTEST: assert the DEFAULT order (apple in 9) (must fail on the real build)"
+        [ "$(slot9_item)" = "minecraft:apple" ] || selftest_fail "other-grid: slot 9 was '$(slot9_item)'"
+        echo "PASS: SELFTEST inverted assertion held"
+        exit 0
+    fi
+    [ "$(main_slot_item 35)" = "minecraft:apple" ] || fail "slot 35 was $(main_slot_item 35), wanted the apple"
+    [ "$(main_slot_item 26)" = "minecraft:stone" ] || fail "slot 26 was $(main_slot_item 26), wanted the stone"
+    [ -z "$(slot9_item)" ] || fail "slot 9 still holds $(slot9_item)"
+    [ -z "$(slot10_item)" ] || fail "slot 10 still holds $(slot10_item)"
+
+    say "positive: /OTHER also controls the condense destination (unit rule other_order_controls_the_condense_destinations)"
+    setup_condense_inventory
+    ctl chat "/invtweaks other D9-A1" >/dev/null
+    ctl wait 2
+    ctl chat "/invtweaks sort" >/dev/null
+    ctl wait 3
+    reply=$(chat | grep "invtweaks:" | tr '\n' '|')
+    echo "  condense reply: $reply"
+    echo "  after condense: slot35 $(slot35_stone) stone, slot9 $(slot9_stone) stone, slot10 $(slot10_stone) stone"
+    [ "$(slot35_stone)" = 48 ] || fail "slot 35 was $(slot35_stone), wanted the merged 48 in the /OTHER destination"
+    [ "$(slot9_stone)" = 0 ] || fail "slot 9 was $(slot9_stone), wanted empty"
+    [ "$(slot10_stone)" = 0 ] || fail "slot 10 was $(slot10_stone), wanted empty"
+    echo "PASS: /invtweaks other D9-A1v put apple in slot 35 and stone in slot 26; /invtweaks other D9-A1 condensed 18+30 stone into slot 35 = 48"
     exit 0
 fi
 
@@ -731,9 +840,9 @@ after=$(main_order)
 echo "  slot order after sort: $after"
 [ "$(hotbar0)" = "minecraft:stick" ] || fail "the locked hotbar stack moved"
 
-if [ "$SELFTEST" = 1 ]; then
+if [ "$SELFTEST" = sort ] || [ "$SELFTEST" = 1 ]; then
     say "SELFTEST: assert the scrambled order (must fail on the real build)"
-    [ "$after" = "$SCRAMBLED" ] || fail "SELFTEST did not fail: the order was $after"
+    [ "$after" = "$SCRAMBLED" ] || selftest_fail "the order was $after"
     echo "PASS: SELFTEST inverted assertion held"
     exit 0
 fi
